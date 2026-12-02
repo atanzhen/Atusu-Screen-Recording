@@ -260,10 +260,12 @@ def smooth_ellipse(cv, x0, y0, x1, y1, steps=44, **kw):
 
 
 def _mode_text():
-    if E.IS_PACKED_FFMPEG:
+    if E.IS_SINGLE_FILE and E.IS_PACKED_FFMPEG:
         return "单文件整合版（内置 ffmpeg，免安装）"
     if E.IS_SINGLE_FILE:
         return "单文件绿色版（免安装）"
+    if E.IS_PACKED_FFMPEG:
+        return "绿色文件夹版（内置 ffmpeg，免安装）"
     return "绿色文件夹版（免安装）"
 
 
@@ -1292,10 +1294,12 @@ class AboutDialog(object):
                  font=(f, 16, "bold")).pack(side="left")
         tk.Label(top, text="  v" + E.APP_VERSION, bg=CARD, fg=MUTED,
                  font=(f, 9)).pack(side="left", pady=(7, 0))
-        if E.IS_PACKED_FFMPEG:
+        if E.IS_SINGLE_FILE and E.IS_PACKED_FFMPEG:
             tag = "整合版（内置 ffmpeg）"
         elif E.IS_SINGLE_FILE:
             tag = "单文件版"
+        elif E.IS_PACKED_FFMPEG:
+            tag = "文件夹版（内置 ffmpeg）"
         else:
             tag = "文件夹版"
         tk.Label(top, text="  " + tag, bg="#EEF2F7", fg=MUTED,
@@ -1354,11 +1358,14 @@ class AboutDialog(object):
         tip_txt = ("提示：打开「录制系统声音」开关可录下扬声器播放的声音（GIF 不支持，AVI 需要 ffmpeg）；"
                    "程序在后台或最小化时，F9 开始 / 结束、F10 暂停 / 继续同样有效；"
                    "圆形控件可拖动位置；重复双击程序不会开出第二个窗口，只会把已打开的界面还原到前台。")
-        if E.IS_PACKED_FFMPEG:
+        if E.IS_SINGLE_FILE and E.IS_PACKED_FFMPEG:
             tip_txt += "\n本版已内置 ffmpeg，可直接输出 MP4，无需安装任何外部程序。"
         elif E.IS_SINGLE_FILE:
             tip_txt += ("\n本版内置 AVI / GIF 编码；把 ffmpeg.exe 放到本程序同一目录"
                         "即可输出 MP4，或直接使用整合版。")
+        elif E.IS_PACKED_FFMPEG:
+            tip_txt += ("\n本版已内置 ffmpeg，可直接输出 MP4；请保持文件夹完整，"
+                        "单独拷贝 exe 无法运行。")
         else:
             tip_txt += "\nMP4 格式需要 ffmpeg，未检测到时自动改用 AVI 格式保存。"
         tip = tk.Frame(pad, bg="#F6F8FC", highlightthickness=1,

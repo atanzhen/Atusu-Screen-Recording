@@ -92,18 +92,34 @@
 
 ### 三个发行版
 
-| 版本 | 文件 | 体积 | 特点 |
+| 版本 | 产物 | 体积 | 特点 |
 | --- | --- | --- | --- |
-| 文件夹版 | `dist\ATUSU录屏\ATUSU录屏.exe` | ~145 MB | 内置 ffmpeg，MP4 / AVI / GIF 全可用，启动最快 |
-| 单文件版 | `dist\单文件版\ATUSU录屏_单文件版.exe` | ~17 MB | 单个 exe 免安装，内置 AVI / GIF 编码 |
-| 整合版 | `dist\单文件版\ATUSU录屏_整合版.exe` | ~56 MB | 单个 exe，**已内置 ffmpeg**，可直接输出 MP4 |
+| 整合版 | `dist\ATUSU录屏_整合版.exe` | 55.7 MB | 单个 exe，**已内置 ffmpeg**，可直接输出 MP4 |
+| 单文件版 | `dist\ATUSU录屏_单文件版.exe` | 18.8 MB | 单个 exe 免安装，内置 AVI / GIF 编码，体积最小 |
+| 文件夹版 | `dist\ATUSU录屏_文件夹版\` | 146 MB | 文件夹整体拷贝，内置 ffmpeg 与全部运行库，启动最快 |
 
-- **文件夹版**：整个 `ATUSU录屏` 文件夹一起拷贝（`_internal` 是运行库，`ffmpeg` 是编码器）。
-- **单文件版**：只有一个 exe，双击即用；需要 MP4 时把 `ffmpeg.exe` 放到 exe 旁边。
 - **整合版**：一个 exe 全搞定，无需任何外部程序（首次启动解包稍慢几秒）。
+- **单文件版**：只有一个 exe，双击即用；需要 MP4 时把 `ffmpeg.exe` 放到 exe 旁边。
+- **文件夹版**：整个 `ATUSU录屏_文件夹版` 文件夹一起拷贝（`_internal` 是运行库与 `ffmpeg.exe`），
+  单独拷 exe 无法运行。
 
-> 系统声音需要 ffmpeg 合并音轨：整合版开箱即用；文件夹版 / 单文件版请把 `ffmpeg.exe`
-> 放到 exe 旁边，否则「录制系统声音」开关不可用。
+> 系统声音需要 ffmpeg 合并音轨：整合版与文件夹版开箱即用；单文件版请把 `ffmpeg.exe`
+> 放到 exe 旁边，否则「录制系统声音」开关显示「不可用」、格式自动切到 AVI。
+
+三个版本共用同一个版本号与 `%APPDATA%\atusuRecorder` 配置目录，装两个也不会互相干扰。
+在「关于」窗口里可以看到当前是哪个版本（运行模式一栏）。
+
+#### 自己打包
+
+```bat
+pyinstaller --noconfirm --clean "ATUSU录屏_整合版.spec"    :: dist\ATUSU录屏_整合版.exe
+pyinstaller --noconfirm --clean "ATUSU录屏_单文件版.spec"  :: dist\ATUSU录屏_单文件版.exe
+pyinstaller --noconfirm --clean "ATUSU录屏_文件夹版.spec"  :: dist\ATUSU录屏_文件夹版\
+```
+
+三个 spec 的版本资源统一由 `atusu_version.py` 生成（文件说明 / 产品名称 / 版本 / 版权 /
+原始文件名），改版本号只改各 spec 顶部的 `APP_VER`，版权年份跟随打包当天自动更新。
+
 
 ### 源码运行
 
@@ -118,7 +134,8 @@ python app.py            :: 或双击 启动录屏.bat
 
 ```bat
 python app_onefile.py    :: 单文件模式（默认保存到 D:\ATUSU录屏）
-python app_packed.py     :: 整合版模式（内置 ffmpeg 路径）
+python app_packed.py     :: 整合版模式（单文件 + 内置 ffmpeg 路径）
+python app_portable.py   :: 文件夹版模式（内置 ffmpeg，默认保存到「视频\ATUSU录屏」）
 ```
 
 > Windows 7 请使用 Python 3.8（3.9 起官方不再支持 Win7），源码完全兼容。
@@ -349,7 +366,12 @@ Tk 窗口——Tk 的 `Toplevel` 属于 Tk 的窗口树，主窗口最小化 / �
 ├── hotkeys.py              # 全局热键（RegisterHotKey，后台监听 F9 / F10）
 ├── audiocap.py             # 系统声音采集（WASAPI Loopback → WAV）
 ├── app_onefile.py          # 单文件版入口
-├── app_packed.py           # 整合版入口（内置 ffmpeg）
+├── app_packed.py           # 整合版入口（单文件 + 内置 ffmpeg）
+├── app_portable.py         # 文件夹版入口（onedir + 内置 ffmpeg）
+├── ATUSU录屏_整合版.spec      # 三个打包配置
+├── ATUSU录屏_单文件版.spec
+├── ATUSU录屏_文件夹版.spec
+├── atusu_version.py        # 生成 exe 版本资源（名称 / 版本 / 版权）
 ├── atusu.ico               # 程序图标
 ├── requirements.txt        # 运行依赖（Pillow）
 ├── ffmpeg/ffmpeg.exe       # MP4 编码器 （自行下载放进去）
@@ -456,6 +478,8 @@ DRM 保护内容，或音频设备使用独占模式，WASAPI 环回可能录成
 - **声音列**：录屏记录里的声音一栏改为明确显示 `有声` / `无声`。
 - **属性信息**：exe 的「属性 → 详细信息」写入文件说明、产品名称、版本号 1.3.4、版权与原始文件名，
   版权年份由打包日期自动生成。
+- **三种发行版**：整合版 / 单文件版 / 文件夹版 各自独立打包，版本资源统一由 `atusu_version.py`
+  生成，界面与「关于」窗口会显示当前所属版本。
 - **悬浮控件**：时长超过 1 小时后文字变成 `h:mm:ss` 并变宽，计时块随文字**向左延展成刚好包住
   时间的胶囊**（右边缘固定），不再出现时间溢出圆形按钮的情况；圆形 / 胶囊遮罩与描边改为真实
   几何（中间矩形 + 两端半圆），小尺寸下边缘不再发方。
