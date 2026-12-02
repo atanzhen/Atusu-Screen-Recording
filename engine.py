@@ -26,7 +26,7 @@ from PIL import Image
 import audiocap
 
 APP_NAME = "ATUSU 录屏"
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 APP_PUBLISHER = "ATUSU"
 APP_SITE = "atusu.cn/so"
 APP_SITE_LABEL = "更多软件下载"

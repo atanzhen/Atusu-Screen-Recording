@@ -5,13 +5,14 @@ ATUSU 录屏 - 主界面
 支持 Windows 7 / 8 / 10 / 11
   * 全屏 / 自定义区域录制，区域外框以红色实线常显
   * 录制时主界面自动最小化到任务栏，右侧出现圆形录制控件（暂停 / 继续 / 结束）
-  * 可勾选录制系统声音（WASAPI 环回，扬声器输出），暂停时同步暂停
+  * 声音开关一键录制系统声音（WASAPI 环回，扬声器输出），暂停时同步暂停
   * 录制完成后自动还原主界面并生成录屏记录
   * F9 / F10 为系统级热键：程序在后台或最小化时依然可用
   * 单实例运行：重复启动只会把已打开的窗口还原到前台
 """
 
 import os
+import re
 import sys
 import math
 import time
@@ -150,6 +151,12 @@ RED_DARK = "#CB3B40"
 FRAME_RED = "#FF3B30"
 FRAME_W = 2              # 选区外框线宽（细小一级，不遮挡画面）
 HINT_RED = "#E5484D"
+
+# 文件名前缀的排序号：001_录屏_20261113_203641.mp4
+SEQ_RE = re.compile(r"^(\d{3,4})_录屏_")
+BAND_FILL = "#2563EB"    # 框选矩形
+BAND_EDGE = "#1D4ED8"
+BAND_KEY = "#010203"     # 颜色键：这个颜色的像素完全透明（只留边框与点阵）
 AMBER = "#F59E0B"
 GREEN = "#16A34A"
 KEY = "#010203"          # 透明色键（仅在退化为 Canvas 绘制时使用）
@@ -260,6 +267,12 @@ def _mode_text():
     return "绿色文件夹版（免安装）"
 
 
+def copyright_notice():
+    """版权行：年份取系统当前年份，跨年不必改代码。"""
+    return "© %d %s　保留所有权利" % (datetime.datetime.now().year,
+                                   E.APP_PUBLISHER)
+
+
 def pill(cv, x0, y0, x1, y1, **kw):
     """画胶囊/圆形色块：两端为圆，中间为矩形，拼成顺滑的胶囊。"""
     r = (y1 - y0) / 2.0
@@ -301,6 +314,112 @@ class FlatButton(tk.Button):
             self.configure(state="normal", bg=self._bg, cursor="hand2")
         else:
             self.configure(state="disabled", bg=self._dbg, cursor="arrow")
+
+
+class AudioSwitch(tk.Frame):
+    """声音选项：自绘圆角开关 + 名称 + 「已启用 / 未启用」状态徽标。
+
+    原生 tk.Checkbutton 在浅色界面上又小又灰，勾没勾一眼看不清；
+    这里改成开关样式：关闭为灰、开启为绿，右侧徽标同步给出文字状态，
+    录制中或当前格式不支持声音时整体置灰、徽标显示「不可用」。
+    """
+
+    TRACK_W = 42
+    TRACK_H = 22
+    OFF_TRACK = "#CBD5E2"
+    ON_TRACK = "#16A34A"
+    DIS_TRACK = "#E5E9F0"
+    BADGE_W = 58
+    BADGE_H = 20
+
+    def __init__(self, master, text="录制系统声音", variable=None,
+                 command=None, bg=CARD, font=None, bfont=None):
+        tk.Frame.__init__(self, master, bg=bg)
+        self._bg = bg
+        self.var = variable if variable is not None else tk.BooleanVar(False)
+        self._cmd = command
+        self._enabled = True
+        self._bfont = bfont or (font or ("TkDefaultFont", 8))
+
+        self.cv = tk.Canvas(self, width=self.TRACK_W, height=self.TRACK_H,
+                            bg=bg, highlightthickness=0, bd=0,
+                            cursor="hand2")
+        self.cv.pack(side="left")
+        self.lbl = tk.Label(self, text=text, bg=bg, fg=TEXT, font=font,
+                            cursor="hand2")
+        self.lbl.pack(side="left", padx=(9, 0))
+        self.badge = tk.Canvas(self, width=self.BADGE_W, height=self.BADGE_H,
+                               bg=bg, highlightthickness=0, bd=0,
+                               cursor="hand2")
+        self.badge.pack(side="left", padx=(10, 0))
+        for w in (self.cv, self.lbl, self.badge):
+            w.bind("<Button-1>", self._click)
+        self._draw()
+
+    # ------------------------------------------------------------ 对外接口
+    def get(self):
+        return bool(self.var.get())
+
+    def set(self, flag):
+        """只同步外观，不触发回调（用于从设置还原）。"""
+        if bool(flag) != self.get():
+            self.var.set(bool(flag))
+        self._draw()
+
+    def set_enabled(self, ok):
+        ok = bool(ok)
+        if ok == self._enabled:
+            return
+        self._enabled = ok
+        cur = "hand2" if ok else "arrow"
+        for w in (self.cv, self.lbl, self.badge):
+            try:
+                w.configure(cursor=cur)
+            except Exception:
+                pass
+        try:
+            self.lbl.configure(fg=TEXT if ok else "#A6AEBB")
+        except Exception:
+            pass
+        self._draw()
+
+    # ------------------------------------------------------------ 交互与绘制
+    def _click(self, _e=None):
+        if not self._enabled:
+            return
+        self.var.set(not self.get())
+        self._draw()
+        if self._cmd:
+            self._cmd()
+
+    def _draw(self):
+        on = self.get()
+        cv = self.cv
+        cv.delete("all")
+        if not self._enabled:
+            track = self.DIS_TRACK
+        else:
+            track = self.ON_TRACK if on else self.OFF_TRACK
+        h = self.TRACK_H
+        r = h / 2.0
+        pill(cv, 1, 1, self.TRACK_W - 1, h - 1, fill=track, outline="")
+        kr = r - 3.0
+        kx = (self.TRACK_W - 1 - r) if on else (1 + r)
+        smooth_ellipse(cv, kx - kr, r - kr, kx + kr, r + kr,
+                       fill="#FFFFFF", outline="")
+
+        b = self.badge
+        b.delete("all")
+        if not self._enabled:
+            bg_c, fg_c, label = "#F3F5F9", "#A6AEBB", "不可用"
+        elif on:
+            bg_c, fg_c, label = "#E8F7EE", "#15803D", "已启用"
+        else:
+            bg_c, fg_c, label = "#EEF2F7", "#6B7280", "未启用"
+        pill(b, 1, 1, self.BADGE_W - 1, self.BADGE_H - 1,
+             fill=bg_c, outline="")
+        b.create_text(self.BADGE_W / 2.0, self.BADGE_H / 2.0 + 0.5,
+                      text=label, fill=fg_c, font=self._bfont)
 
 
 class LinkLabel(tk.Label):
@@ -561,8 +680,7 @@ class FloatingControl(object):
     """
 
     H = 64
-    W_MIN = 64
-    W_MAX = 268
+    BTN_ZONE = O.BTN_ZONE  # 展开时的按钮区宽度
     EDGE_R = 20          # 收起时距屏幕右边缘 20px
     EDGE_B = 20          # 距任务栏上沿 20px
     MARGIN = 12          # 夹取位置时保留的最小边距
@@ -572,7 +690,7 @@ class FloatingControl(object):
         self.ft = Fw.LayeredFloat()
         self.hwnd = 0
         self.expanded = False
-        self.w = self.W_MIN
+        self.w = O.timer_width(self.H, "00:00")
         self.right = 0
         self.top = 0
         self.state = E.STATE_IDLE
@@ -586,6 +704,17 @@ class FloatingControl(object):
         self._poll_job = None
         self._active = False
 
+    # -- 宽度：计时块随文字自适应 --------------------------------------
+    def _timer_w(self):
+        """计时块宽度：mm:ss 等于圆形直径，h:mm:ss 起变宽包住时间。"""
+        return O.timer_width(self.H, self.text)
+
+    def _min_w(self):
+        return self._timer_w()
+
+    def _max_w(self):
+        return self._timer_w() + self.BTN_ZONE
+
     # -- 兼容旧调用 --------------------------------------------------
     @property
     def win(self):
@@ -597,7 +726,7 @@ class FloatingControl(object):
         """开始录制时调用：创建并显示控件，此后一直可见到结束。"""
         self._active = True
         self.expanded = False
-        self.w = self.W_MIN
+        self.w = self._min_w()
         self.hover = -1
         self._drag = None
         self._pressed = False
@@ -753,8 +882,25 @@ class FloatingControl(object):
         self.state = state
         if text is not None:
             self.text = text
-        if changed and self.hwnd:
+        if not (changed and self.hwnd):
+            return
+        # 时长跨过 1 小时后文字变宽：计时块向左延展成刚好包住时间的胶囊，
+        # 右边缘保持不动，时间不会被裁掉，也不会顶出圆形按钮。
+        if self._sync_width():
+            self._clamp()
+            self._draw(force=True)
+        else:
             self._draw()
+
+    def _sync_width(self):
+        """宽度对齐当前的展开状态与时间文字；有变化返回 True。"""
+        if self._anim_job is not None:      # 展开/收起动画进行中，交给收尾处理
+            return False
+        want = self._max_w() if self.expanded else self._min_w()
+        if abs(want - self.w) <= 0.5:
+            return False
+        self.w = want
+        return True
 
     def _kind(self):
         return "paused" if self.state == E.STATE_PAUSED else "rec"
@@ -766,7 +912,8 @@ class FloatingControl(object):
         ss = O.SS if (force or self._anim_job is None) else 2
         try:
             im = O.render_control(int(self.w), self.H, self._kind(),
-                                  self.text, self.hover, ss=ss)
+                                  self.text, self.hover, ss=ss,
+                                  timer_w=self._timer_w())
         except Exception:
             return
         self.ft.paint(im, self.right - int(self.w), self.top)
@@ -777,7 +924,7 @@ class FloatingControl(object):
             return
         self._cancel_anim()
         self.hover = -1
-        target = self.W_MIN if self.expanded else self.W_MAX
+        target = self._min_w() if self.expanded else self._max_w()
         self.expanded = not self.expanded
         self._animate(target)
 
@@ -803,11 +950,13 @@ class FloatingControl(object):
             self._anim_job = self.app.root.after(
                 14, lambda: self._animate(target))
         else:
+            self._sync_width()          # 动画期间时间文字可能又变宽了
             self._draw(force=True)      # 收尾用最高精度重绘一次
 
     # -- 命中与交互 --------------------------------------------------
     def _target_at(self, x):
-        b0, b1, circ = O.control_metrics(int(self.w), self.H)
+        b0, b1, circ = O.control_metrics(int(self.w), self.H,
+                                         self._timer_w())
         if x >= circ[0]:
             return "circle"
         if not self.expanded:
@@ -1180,10 +1329,11 @@ class AboutDialog(object):
             "录制画面包含鼠标指针与全部窗口（含系统弹窗）",
             "支持原始 / 4K / 2K / 1080P / 720P / 480P 分辨率输出",
             "支持 MP4（H.264）、AVI（MJPEG）、GIF 动图三种格式",
-            "可勾选录制系统声音（扬声器输出，不含麦克风），暂停时同步暂停",
+            "声音开关：一键录制系统声音（扬声器输出，不含麦克风），暂停时同步暂停",
             "开始 / 暂停 / 继续 / 结束，录制中主界面最小化到任务栏、右下角悬浮圆形控件操作",
-            "结束即自动保存，并回到主界面生成录屏记录",
-            "录屏记录支持右键「打开文件」「打开文件位置」",
+            "悬浮控件超过 1 小时会自动向左延展成胶囊，长时间录制也不会把时间挤出按钮",
+            "结束即自动保存，并回到主界面生成录屏记录（文件名带排序号，按名排序即录制顺序）",
+            "录屏记录支持多选 / 全选，也可在列表空白处按住左键框选，批量打开、复制路径或删除",
             "单实例运行：重复双击只会把已打开的界面还原到前台",
         ]
         for t in feats:
@@ -1201,7 +1351,7 @@ class AboutDialog(object):
             tk.Label(pad, text=t, bg=CARD, fg=TEXT, font=(f, 9),
                      anchor="w", justify="left").pack(fill="x", pady=1)
 
-        tip_txt = ("提示：勾选「录制系统声音」可录下扬声器播放的声音（GIF 不支持，AVI 需要 ffmpeg）；"
+        tip_txt = ("提示：打开「录制系统声音」开关可录下扬声器播放的声音（GIF 不支持，AVI 需要 ffmpeg）；"
                    "程序在后台或最小化时，F9 开始 / 结束、F10 暂停 / 继续同样有效；"
                    "圆形控件可拖动位置；重复双击程序不会开出第二个窗口，只会把已打开的界面还原到前台。")
         if E.IS_PACKED_FFMPEG:
@@ -1228,7 +1378,7 @@ class AboutDialog(object):
         # 版权、下载入口、开发者放在同一行
         line = tk.Frame(bottom, bg=CARD)
         line.pack(side="left")
-        tk.Label(line, text="© 2026 %s　保留所有权利" % E.APP_PUBLISHER,
+        tk.Label(line, text=copyright_notice(),
                  bg=CARD, fg=MUTED, font=(f, 9)).pack(side="left")
         tk.Label(line, text="　·　", bg=CARD, fg="#D5DBE5",
                  font=(f, 9)).pack(side="left")
@@ -1483,16 +1633,14 @@ class App(object):
         r3.pack(fill="x", pady=(8, 0))
         self.audio_var = tk.BooleanVar(
             value=bool(self.settings.get("audio", False)))
-        self.chk_audio = tk.Checkbutton(
-            r3, text="录制系统声音", variable=self.audio_var,
-            command=self._on_audio_toggle, bg=CARD, fg=TEXT,
-            activebackground=CARD, activeforeground=TEXT,
-            selectcolor="#FFFFFF", disabledforeground="#A6AEBB",
-            font=(self.font, 9), bd=0, highlightthickness=0,
-            anchor="w", cursor="hand2")
-        self.chk_audio.pack(side="left")
+        self.sw_audio = AudioSwitch(r3, "录制系统声音",
+                                    variable=self.audio_var,
+                                    command=self._on_audio_toggle,
+                                    bg=CARD, font=(self.font, 9),
+                                    bfont=(self.font, 8))
+        self.sw_audio.pack(side="left")
         self.lbl_audio = self._label(r3, "", 8, MUTED)
-        self.lbl_audio.pack(side="left", padx=(10, 0))
+        self.lbl_audio.pack(side="left", padx=(12, 0))
         return card
 
     def _audio_supported(self):
@@ -1509,17 +1657,14 @@ class App(object):
         self._update_audio_state()
 
     def _update_audio_state(self):
-        """声音复选框的可用状态与说明文字。"""
-        if not hasattr(self, "chk_audio"):
+        """声音开关的可用状态与说明文字。"""
+        if not hasattr(self, "sw_audio"):
             return
         busy = bool(getattr(self, "_stopping", False))
         idle = (not self.recorder.is_active) and not busy
         supported = self._audio_supported()
-        try:
-            self.chk_audio.configure(
-                state="normal" if (idle and supported) else "disabled")
-        except Exception:
-            pass
+        self.sw_audio.set_enabled(idle and supported)
+        self.sw_audio.set(bool(self.audio_var.get()))
         if busy:
             hint = "正在保存文件…"
         elif not idle:
@@ -1531,9 +1676,9 @@ class App(object):
         elif not supported:
             hint = "当前格式不支持声音"
         elif self.audio_var.get():
-            hint = "将录制扬声器输出（不含麦克风）"
+            hint = "将录制扬声器播放的声音，不含麦克风"
         else:
-            hint = "勾选后录制扬声器输出（不含麦克风）"
+            hint = "开启后可录下扬声器播放的声音，不含麦克风"
         try:
             self.lbl_audio.configure(text=hint)
         except Exception:
@@ -1541,21 +1686,25 @@ class App(object):
 
     def _build_controls(self, parent):
         bar = tk.Frame(parent, bg=BG)
-        self.btn_start = FlatButton(bar, "●  开始录屏", command=self._start,
+        # 先 pack 右侧按钮组，左侧状态区才能拿到剩余空间：
+        # 计时在左、操作按钮在右
+        btns = tk.Frame(bar, bg=BG)
+        btns.pack(side="right")
+        self.btn_start = FlatButton(btns, "●  开始录屏", command=self._start,
                                     bg=RED, fg="#FFFFFF", hover=RED_DARK,
                                     padx=24, pady=10, font=(self.font, 10, "bold"))
         self.btn_start.pack(side="left")
-        self.btn_pause = FlatButton(bar, "❚❚  暂停录屏", command=self._pause,
+        self.btn_pause = FlatButton(btns, "❚❚  暂停录屏", command=self._pause,
                                     bg="#FFFFFF", fg="#B45309",
                                     hover="#FFF7E6", padx=20, pady=10,
                                     font=(self.font, 10, "bold"))
         self.btn_pause.pack(side="left", padx=(10, 0))
-        self.btn_resume = FlatButton(bar, "▶  继续录屏", command=self._resume,
+        self.btn_resume = FlatButton(btns, "▶  继续录屏", command=self._resume,
                                      bg="#FFFFFF", fg="#15803D",
                                      hover="#EFFDF3", padx=20, pady=10,
                                      font=(self.font, 10, "bold"))
         self.btn_resume.pack(side="left", padx=(10, 0))
-        self.btn_stop = FlatButton(bar, "■  结束录屏", command=self._stop,
+        self.btn_stop = FlatButton(btns, "■  结束录屏", command=self._stop,
                                    bg="#FFFFFF", fg="#B91C1C",
                                    hover="#FEF2F2", padx=20, pady=10,
                                    font=(self.font, 10, "bold"))
@@ -1563,14 +1712,14 @@ class App(object):
         for b in (self.btn_pause, self.btn_resume, self.btn_stop):
             b.configure(highlightthickness=1, highlightbackground=BORDER)
 
-        # 右侧状态区：占满按钮右边余下的空间，让「状态 + 计时」在其内部居中
-        right = tk.Frame(bar, bg=BG)
-        right.pack(side="left", fill="both", expand=True)
+        # 左侧状态区：占满按钮左边余下的空间，让「状态 + 计时」在其内部居中
+        left = tk.Frame(bar, bg=BG)
+        left.pack(side="left", fill="both", expand=True)
         tfont = ("Consolas", 19, "bold")
         if "Consolas" not in self._families:
             tfont = (self.font, 20, "bold")
         # 状态与计时放大显示，一眼能看清是否在录制、录了多久
-        box = tk.Frame(right, bg=BG)
+        box = tk.Frame(left, bg=BG)
         box.pack(expand=True)
         self.lbl_state = tk.Label(box, text="●  准备就绪", bg=BG, fg=MUTED,
                                   font=(self.font, 11, "bold"))
@@ -1581,7 +1730,7 @@ class App(object):
         self._ctrl_box = box
 
         # 结束录制后的后台封装进度（不阻塞主界面回到前台）
-        self.save_box = tk.Frame(right, bg=BG)
+        self.save_box = tk.Frame(left, bg=BG)
         self.lbl_save_stage = tk.Label(
             self.save_box, text="正在保存…", bg=BG, fg=TEXT,
             font=(self.font, 10, "bold"))
@@ -1611,15 +1760,48 @@ class App(object):
         FlatButton(right, "刷新", command=self._refresh_records_tree,
                    bg="#EEF2F7", fg=TEXT, hover="#E2E8F0", padx=12, pady=4,
                    font=(self.font, 9)).pack(side="right")
-        self._label(right, "右键记录可打开文件 / 打开文件位置 　", 8,
-                    MUTED).pack(side="right")
+
+        # 批量操作条与提示共用一块固定尺寸的区域：
+        # 固定宽高可避免显隐时表头高度变化，拖动框选时行位置不会跳动。
+        self.hd_tools = tk.Frame(right, bg=CARD, width=224, height=28)
+        self.hd_tools.pack(side="right", padx=(0, 10))
+        self.hd_tools.pack_propagate(False)
+
+        self.lbl_tree_hint = self._label(
+            self.hd_tools, "多选：点击记录或在空白处框选", 8, MUTED)
+        self.lbl_tree_hint.place(relx=1.0, rely=0.5, anchor="e")
+        try:
+            tw = tkfont.Font(font=self.lbl_tree_hint.cget("font")).measure(
+                self.lbl_tree_hint.cget("text")) + 10
+            self._hd_need = max(224, tw)
+            self.hd_tools.configure(width=self._hd_need)
+        except Exception:
+            self._hd_need = 224
+
+        # 批量操作条：默认隐藏，点中某条记录后才出现
+        self.sel_bar = tk.Frame(self.hd_tools, bg=CARD)
+        self.lbl_sel = self._label(self.sel_bar, "已选 1 条", 8, MUTED)
+        self.lbl_sel.pack(side="left", padx=(0, 8))
+        self.btn_sel_all = FlatButton(self.sel_bar, "全选",
+                                      command=self._toggle_select_all,
+                                      bg="#EEF2F7", fg=TEXT,
+                                      hover="#E2E8F0", padx=10, pady=4,
+                                      font=(self.font, 9))
+        self.btn_sel_all.pack(side="left")
+        self.btn_sel_del = FlatButton(self.sel_bar, "删除所选",
+                                      command=self._delete_selected_file,
+                                      bg="#FEF2F2", fg="#B91C1C",
+                                      hover="#FBE0E0", padx=10, pady=4,
+                                      font=(self.font, 9))
+        self.btn_sel_del.pack(side="left", padx=(8, 0))
+        self._sel_bar_on = False
 
         body = tk.Frame(card, bg=CARD)
         body.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
         cols = ("name", "duration", "size", "res", "fmt", "audio", "time")
         self.tree = ttk.Treeview(body, columns=cols, show="headings",
-                                 selectmode="browse", height=6)
+                                 selectmode="extended", height=6)
         heads = {"name": ("文件名", 300), "duration": ("时长", 78),
                  "size": ("大小", 88), "res": ("分辨率", 110),
                  "fmt": ("格式", 64), "audio": ("声音", 52),
@@ -1643,21 +1825,19 @@ class App(object):
 
         self.tree.bind("<Double-1>", lambda e: self._open_selected_file())
         self.tree.bind("<Button-3>", self._popup_menu)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._update_sel_bar())
+        self.tree.bind("<Control-a>", self._on_select_all_key)
         # 窗口缩放后可视高度变化，滚动条显隐与滑块长度都要重算
         self.tree.bind("<Configure>",
                        lambda e: self.root.after_idle(self._after_records_layout))
+        self._band = {"start": None, "base": (), "active": False,
+                      "blank": False}
+        self._band_win = None
+        self._setup_band()
 
         self.menu = tk.Menu(self.root, tearoff=0, bg=CARD, fg=TEXT,
                             activebackground="#EEF2F7", activeforeground=TEXT,
                             bd=0, relief="flat", font=(self.font, 9))
-        self.menu.add_command(label="打开文件", command=self._open_selected_file)
-        self.menu.add_command(label="打开文件位置",
-                              command=self._reveal_selected_file)
-        self.menu.add_separator()
-        self.menu.add_command(label="复制文件路径", command=self._copy_path)
-        self.menu.add_separator()
-        self.menu.add_command(label="从列表移除", command=self._remove_selected)
-        self.menu.add_command(label="删除文件", command=self._delete_selected_file)
         return card
 
     def _dot(self, parent):
@@ -1681,7 +1861,7 @@ class App(object):
                   font=(self.font, 9), bg=CARD, fg=MUTED,
                   hover=ACCENT).pack(side="right")
         self._dot(bar).pack(side="right", padx=9)
-        tk.Label(bar, text="© 2026 %s　保留所有权利" % E.APP_PUBLISHER,
+        tk.Label(bar, text=copyright_notice(),
                  bg=CARD, fg=MUTED, font=(self.font, 9)).pack(side="right")
         self._dot(bar).pack(side="right", padx=9)
         tk.Label(bar, text="F9 开始/结束　F10 暂停/继续（全局）", bg=CARD,
@@ -1832,20 +2012,32 @@ class App(object):
             pass
 
     # ------------------------------------------------------------ 录制控制
+    def _next_seq(self, d):
+        """目录里已有「001_录屏_」式文件名时，取下一个排序号。"""
+        seq = 0
+        try:
+            for fn in os.listdir(d):
+                m = SEQ_RE.match(fn)
+                if m:
+                    seq = max(seq, int(m.group(1)))
+        except Exception:
+            return 1
+        return seq + 1
+
     def _unique_path(self, ext):
         d = self.dir_var.get().strip() or E.default_save_dir()
         try:
             os.makedirs(d)
         except Exception:
             pass
+        seq = self._next_seq(d)
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        name = "录屏_%s%s" % (stamp, ext)
-        path = os.path.join(d, name)
-        i = 1
-        while os.path.exists(path):
-            path = os.path.join(d, "录屏_%s_%d%s" % (stamp, i, ext))
-            i += 1
-        return path
+        while True:
+            # 排序号在最前：录屏记录按文件名排序即为录制顺序
+            path = os.path.join(d, "%03d_录屏_%s%s" % (seq, stamp, ext))
+            if not os.path.exists(path):
+                return path
+            seq += 1
 
     def _minimize_for_record(self):
         """录制开始：把主窗口最小化到任务栏（不是隐藏），任务栏图标保持可见。"""
@@ -2218,6 +2410,7 @@ class App(object):
             self.sb.set_offset(box[1], 2)
 
     def _refresh_records_tree(self, select_path=None):
+        keep = list(self.tree.selection()) if select_path is None else []
         for iid in self.tree.get_children():
             self.tree.delete(iid)
         valid = []
@@ -2237,7 +2430,7 @@ class App(object):
                         E.human_size(r.get("size", 0)) if exists else "已丢失",
                         "%d×%d" % (r.get("width", 0), r.get("height", 0)),
                         r.get("format", "-"),
-                        "有声" if r.get("audio") else "—",
+                        "有声" if r.get("audio") else "无声",
                         r.get("created", "-")),
                 tags=() if exists else ("missing",))
         self.records = valid
@@ -2253,6 +2446,11 @@ class App(object):
                 self.tree.selection_set(select_path)
                 self.tree.focus(select_path)
                 self.tree.see(select_path)
+        elif keep:
+            alive = [i for i in keep if self.tree.exists(i)]
+            if alive:
+                self.tree.selection_set(alive)
+        self._update_sel_bar()
         # 布局完成后再判断是否需要滚动条（bbox 与 yview 此时才准确）
         self.root.after_idle(self._after_records_layout)
 
@@ -2260,22 +2458,255 @@ class App(object):
         self._align_scrollbar()
         self._sync_scrollbar()
 
-    def _selected_record(self):
-        sel = self.tree.selection()
-        if not sel:
-            return None
-        iid = sel[0]
+    def _selected_records(self):
+        """当前选中的全部记录（按表格显示顺序），多选 / 框选共用。"""
+        ids = self.tree.selection()
+        if not ids:
+            return []
+        order = {iid: i for i, iid in enumerate(ids)}
+        out = []
         for r in self.records:
-            if (r.get("path") or r.get("name")) == iid:
-                return r
+            iid = r.get("path") or r.get("name")
+            if iid in order:
+                out.append(r)
+        out.sort(key=lambda r: order.get(r.get("path") or r.get("name"), 0))
+        return out
+
+    def _selected_record(self):
+        sel = self._selected_records()
+        return sel[0] if sel else None
+
+    # ------------------------------------------------------------ 多选与框选
+    def _show_sel_bar(self, on):
+        """批量操作条只在选中记录后出现，点空白处收起。"""
+        on = bool(on)
+        if on == self._sel_bar_on:
+            return
+        self._sel_bar_on = on
+        try:
+            if on:
+                self.lbl_tree_hint.place_forget()
+                self.sel_bar.place(relx=1.0, rely=0.5, anchor="e")
+                self._fit_sel_bar()
+            else:
+                self.sel_bar.place_forget()
+                self.hd_tools.configure(
+                    width=max(getattr(self, "_hd_need", 224), 224))
+                self.lbl_tree_hint.place(relx=1.0, rely=0.5, anchor="e")
+        except Exception:
+            pass
+
+    def _fit_sel_bar(self):
+        """容器要比操作条宽，否则 Tk 会把超出的左侧内容裁掉。"""
+        try:
+            self.sel_bar.update_idletasks()
+            need = self.sel_bar.winfo_reqwidth() + 6
+            self.hd_tools.configure(
+                width=max(getattr(self, "_hd_need", 224), need))
+        except Exception:
+            pass
+
+    def _update_sel_bar(self):
+        if not hasattr(self, "sel_bar"):
+            return
+        kids = self.tree.get_children()
+        total, n = len(kids), len(self.tree.selection())
+        if n == 0:
+            if not self._sel_bar_on:
+                return
+            try:
+                self.lbl_sel.configure(text="未选择")
+                self.btn_sel_all.configure(text="全选")
+                self.btn_sel_all.set_enabled(bool(total))
+                self.btn_sel_del.set_enabled(False)
+                self._fit_sel_bar()
+            except Exception:
+                pass
+            return
+        self._show_sel_bar(True)
+        try:
+            self.lbl_sel.configure(text="已选 %d 条" % n)
+            self.btn_sel_all.configure(
+                text="取消全选" if (total and n >= total) else "全选")
+            self.btn_sel_all.set_enabled(bool(total))
+            self.btn_sel_del.set_enabled(True)
+            self._fit_sel_bar()
+        except Exception:
+            pass
+
+    def _on_select_all_key(self, _e=None):
+        self._toggle_select_all()
+        return "break"
+
+    def _toggle_select_all(self):
+        kids = self.tree.get_children()
+        if not kids:
+            return
+        if len(self.tree.selection()) >= len(kids):
+            self.tree.selection_remove(*kids)
+            self._show_sel_bar(True)     # 保留操作条，方便再次全选
+        else:
+            self.tree.selection_set(kids)
+            self.tree.focus(kids[0])
+            self._show_sel_bar(True)
+        self._update_sel_bar()
+
+    def _setup_band(self):
+        """在表格的默认绑定之前插入自定义处理，实现左键任意位置框选。"""
+        tag = "AtusuRecordBand"
+        self.tree.bind_class(tag, "<ButtonPress-1>", self._band_press, add="+")
+        self.tree.bind_class(tag, "<B1-Motion>", self._band_motion, add="+")
+        self.tree.bind_class(tag, "<ButtonRelease-1>", self._band_release,
+                             add="+")
+        tags = list(self.tree.bindtags())
+        if tag not in tags:
+            tags.insert(0, tag)
+            self.tree.bindtags(tuple(tags))
+
+    def _band_press(self, e):
+        self._band.update(start=None, base=(), active=False, blank=False)
+        if self.tree.identify_region(e.x, e.y) in ("heading", "separator"):
+            return None
+        on_row = bool(self.tree.identify_row(e.y))
+        # 按住 Ctrl 时保留原有选择，在已选基础上追加
+        base = list(self.tree.selection()) if (e.state & 0x0004) else []
+        self._band.update(start=(e.x, e.y), base=base, blank=not on_row)
+        return None                     # 单击仍走默认单选 / 双击打开
+
+    def _band_motion(self, e):
+        st = self._band.get("start")
+        if not st:
+            return None
+        if not self._band.get("active"):
+            if abs(e.x - st[0]) < 4 and abs(e.y - st[1]) < 4:
+                return None
+            self._band["active"] = True
+        self._band_update(e.x, e.y)
+        return "break"                  # 进入框选后不再让表格自己拖选
+
+    def _band_release(self, e):
+        active = self._band.get("active")
+        blank = self._band.get("blank")
+        self._band_hide()
+        self._band.update(start=None, active=False, base=())
+        if active:
+            self._update_sel_bar()
+            return "break"
+        if blank:
+            self._show_sel_bar(False)
+        else:
+            self._update_sel_bar()
         return None
+
+    def _band_update(self, x, y):
+        st = self._band.get("start")
+        if not st:
+            return
+        kids = self.tree.get_children()
+        x = max(0, min(int(x), max(0, self.tree.winfo_width() - 1)))
+        y = max(0, min(int(y), max(0, self.tree.winfo_height() - 1)))
+        x0, y0 = st
+        left, right = (x0, x) if x0 <= x else (x, x0)
+        top, bottom = (y0, y) if y0 <= y else (y, y0)
+        head_h = 0
+        if kids:
+            try:
+                bb = self.tree.bbox(kids[0])
+                head_h = bb[1] if bb else 0
+            except Exception:
+                head_h = 0
+        top = max(top, head_h)
+        if bottom <= top:
+            bottom = top + 1
+        self._band_draw(left, top, right, bottom)
+
+        hits = []
+        for iid in kids:
+            try:
+                bb = self.tree.bbox(iid)
+            except Exception:
+                continue
+            if not bb:
+                continue
+            if bb[1] + bb[3] > top and bb[1] < bottom:
+                hits.append(iid)
+        sel = list(self._band.get("base") or ())
+        for iid in hits:
+            if iid not in sel:
+                sel.append(iid)
+        self.tree.selection_set(tuple(sel))
+        if hits:
+            self.tree.focus(hits[-1])
+
+    def _band_draw(self, left, top, right, bottom):
+        w, h = max(2, right - left), max(2, bottom - top)
+        sx = self.tree.winfo_rootx() + left
+        sy = self.tree.winfo_rooty() + top
+        band = self._band_win
+        if band is None:
+            band = tk.Toplevel(self.root)
+            band.overrideredirect(True)
+            band.configure(bg=BAND_KEY)
+            cv = tk.Canvas(band, bg=BAND_KEY, highlightthickness=0, bd=0)
+            cv.pack(fill="both", expand=True)
+            try:
+                # 颜色键透明：只留下 1px 实心边框与 12% 点阵填充，
+                # 既能看清选框范围，又不挡住下面的文件名。
+                band.attributes("-transparentcolor", BAND_KEY)
+                band.attributes("-topmost", True)
+            except Exception:
+                try:
+                    band.configure(bg=BAND_FILL)
+                    cv.configure(bg=BAND_FILL)
+                    band.attributes("-alpha", 0.28)
+                except Exception:
+                    pass
+            self._band_win = band
+            self._band_cv = cv
+        cv = self._band_cv
+        cv.delete("all")
+        if w > 3 and h > 3:
+            cv.create_rectangle(1, 1, w - 1, h - 1, outline=BAND_EDGE,
+                                width=1, fill=BAND_FILL, stipple="gray12")
+        band.geometry("%dx%d+%d+%d" % (w, h, sx, sy))
+        try:
+            band.deiconify()
+            band.lift()
+        except Exception:
+            pass
+
+    def _band_hide(self):
+        if self._band_win is not None:
+            try:
+                self._band_win.withdraw()
+            except Exception:
+                pass
 
     def _popup_menu(self, event):
         iid = self.tree.identify_row(event.y)
-        if not iid:
+        if iid and iid not in self.tree.selection():
+            self.tree.selection_set(iid)
+            self.tree.focus(iid)
+        if not self.tree.selection():
             return
-        self.tree.selection_set(iid)
-        self.tree.focus(iid)
+        n = len(self.tree.selection())
+        total = len(self.tree.get_children())
+        suffix = "" if n <= 1 else "（%d 条）" % n
+        self.menu.delete(0, "end")
+        self.menu.add_command(label="打开文件", command=self._open_selected_file)
+        self.menu.add_command(label="打开文件位置",
+                              command=self._reveal_selected_file)
+        self.menu.add_separator()
+        self.menu.add_command(label="复制文件路径", command=self._copy_path)
+        self.menu.add_separator()
+        self.menu.add_command(
+            label=("取消全选" if (total and n >= total) else "全选"),
+            command=self._toggle_select_all)
+        self.menu.add_separator()
+        self.menu.add_command(label="从列表移除" + suffix,
+                              command=self._remove_selected)
+        self.menu.add_command(label="删除文件" + suffix,
+                              command=self._delete_selected_file)
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -2303,41 +2734,65 @@ class App(object):
             messagebox.showwarning("无法打开位置", err)
 
     def _copy_path(self):
-        r = self._selected_record()
-        if not r:
+        recs = self._selected_records()
+        if not recs:
             return
+        text = "\n".join(r.get("path", "") for r in recs)
         self.root.clipboard_clear()
-        self.root.clipboard_append(r.get("path", ""))
-        self._set_status("已复制文件路径")
+        self.root.clipboard_append(text)
+        self._set_status("已复制文件路径" if len(recs) <= 1
+                         else "已复制 %d 个文件路径" % len(recs))
 
     def _remove_selected(self):
-        r = self._selected_record()
-        if not r:
+        recs = self._selected_records()
+        if not recs:
             return
-        self.records = [x for x in self.records if x is not r]
+        gone = set(id(r) for r in recs)
+        self.records = [x for x in self.records if id(x) not in gone]
         self.store.save_records(self.records)
         self._refresh_records_tree()
-        self._set_status("已从列表移除（文件仍保留在磁盘）")
+        self._show_sel_bar(False)
+        if len(recs) <= 1:
+            self._set_status("已从列表移除（文件仍保留在磁盘）")
+        else:
+            self._set_status("已从列表移除 %d 条（文件仍保留在磁盘）"
+                             % len(recs))
 
     def _delete_selected_file(self):
-        r = self._selected_record()
-        if not r:
+        recs = self._selected_records()
+        if not recs:
             return
-        p = r.get("path", "")
-        if not messagebox.askyesno(
-                "删除文件",
-                "确定要删除该录制文件吗？此操作不可恢复。\n\n%s" % p):
+        if len(recs) <= 1:
+            msg = ("确定要删除该录制文件吗？此操作不可恢复。\n\n%s"
+                   % recs[0].get("path", ""))
+        else:
+            names = [os.path.basename(r.get("path", "")) for r in recs]
+            head = "\n".join(names[:6])
+            if len(names) > 6:
+                head += "\n…等 %d 个文件" % len(names)
+            msg = ("确定要删除选中的 %d 个录制文件吗？此操作不可恢复。\n\n%s"
+                   % (len(recs), head))
+        if not messagebox.askyesno("删除文件", msg):
             return
-        try:
-            if os.path.isfile(p):
-                os.remove(p)
-        except Exception as e:
-            messagebox.showerror("删除失败", str(e))
-            return
-        self.records = [x for x in self.records if x is not r]
+        failed = []
+        removed = set()
+        for r in recs:
+            p = r.get("path", "")
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+                removed.add(id(r))
+            except Exception as e:
+                failed.append("%s：%s" % (os.path.basename(p), e))
+        # 删除失败的记录保留在列表里，便于重试
+        self.records = [x for x in self.records if id(x) not in removed]
         self.store.save_records(self.records)
         self._refresh_records_tree()
-        self._set_status("文件已删除")
+        self._show_sel_bar(False)
+        if failed:
+            messagebox.showwarning("部分文件未能删除", "\n".join(failed[:8]))
+        self._set_status("文件已删除" if len(removed) <= 1
+                         else "已删除 %d 个文件" % len(removed))
 
     # ------------------------------------------------------------ 关闭
     def _on_close(self):
