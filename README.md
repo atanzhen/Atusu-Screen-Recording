@@ -13,7 +13,7 @@
 
 - 开发者：**ATUSU**
 - 官网 / 更多软件下载：**atusu.cn/so**
-- 版权：**© ATUSU　保留所有权利**（界面里的年份自动读取系统当前年份，跨年无需改代码）
+- 版权：**© ATUSU　保留所有权利**
 
 ---
 
@@ -109,12 +109,6 @@
 三个版本共用同一个版本号与 `%APPDATA%\atusuRecorder` 配置目录，装两个也不会互相干扰。
 在「关于」窗口里可以看到当前是哪个版本（运行模式一栏）。
 
-#### 自己打包
-
-```bat
-pyinstaller --noconfirm --clean "ATUSU录屏_整合版.spec"    :: dist\ATUSU录屏_整合版.exe
-pyinstaller --noconfirm --clean "ATUSU录屏_单文件版.spec"  :: dist\ATUSU录屏_单文件版.exe
-pyinstaller --noconfirm --clean "ATUSU录屏_文件夹版.spec"  :: dist\ATUSU录屏_文件夹版\
 ```
 
 三个 spec 的版本资源统一由 `atusu_version.py` 生成（文件说明 / 产品名称 / 版本 / 版权 /
